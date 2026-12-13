@@ -27,6 +27,7 @@
     strength of the blur.
 
     Changelog:
+    v1.12: Use the optimized Pixel AA filter.
     v1.11: Update Pixel-AA code.
     v1.10: Port from Slang to GLSL with minor optimizations.
     v1.9: Add shift option from input transform library.
@@ -74,12 +75,10 @@ uniform COMPAT_PRECISION int Rotation;
 
 COMPAT_VARYING vec4 input_corners;
 COMPAT_VARYING vec2 tx_coord;
-COMPAT_VARYING vec2 tx_per_px;
 COMPAT_VARYING vec2 tx_to_uv;
-COMPAT_VARYING vec2 trans_lb;
-COMPAT_VARYING vec2 trans_ub;
+COMPAT_VARYING vec2 width_term;
 COMPAT_VARYING vec2 sub_tx_offset;
-COMPAT_VARYING float trans_slope;
+COMPAT_VARYING float trans_curve;
 
 #ifdef PARAMETER_UNIFORM
 // From Pixel-AA
@@ -244,22 +243,17 @@ vec2 o2i(vec2 x, vec2 input_size, vec2 output_size, vec4 crop, vec2 shift, int r
                              output_size_is_final_viewport_size));
 }
 
-/*
-The following code is copied from:
-    Pixel AA v1.9 by fishku
-See the original file for a full description.
-
-There are the following modifications:
-- None.
-*/
-
-void calculate_pixel_aa_params(vec2 tx_per_px, float sharpness, int subpx_orientation, int rotation,
-                               inout vec2 trans_lb, inout vec2 trans_ub, inout float trans_slope,
+// Pixel AA sampling is copied from pixel_aa_single_pass.glsl.
+void calculate_pixel_aa_params(vec2 tx_per_px, float sharpness,
+                               int subpx_orientation, int rotation,
+                               inout vec2 width_term, inout float trans_curve,
                                inout vec2 sub_tx_offset) {
     float sharpness_upper = min(1.0, sharpness);
-    trans_lb = sharpness_upper * (0.5 - 0.5 * tx_per_px);
-    trans_ub = 1.0 - sharpness_upper * (1.0 - (0.5 + 0.5 * tx_per_px));
-    trans_slope = max(1.0, sharpness);
+    vec2 width = (1.0 - sharpness_upper) + sharpness_upper * tx_per_px;
+    float slope = max(1.0, sharpness);
+    vec2 scaled_width = width / slope;
+    width_term = scaled_width * scaled_width;
+    trans_curve = 4.0 * (1.0 - 1.0 / (slope * slope));
 
     const vec4 rot_corr = vec4(1.0, 0.0, -1.0, 0.0);
     sub_tx_offset = tx_per_px / 3.0 *
@@ -279,12 +273,12 @@ void main() {
     vec2 shift = vec2(SHIFT_H, SHIFT_V);
     tx_coord = o2i(TEX0.xy * TextureSize / InputSize, OrigInputSize, crop, shift, Rotation,
                    CENTER_AFTER_CROPPING, scale_o2i);
-    tx_per_px = scale_o2i / OutputSize;
+    vec2 tx_per_px = scale_o2i / OutputSize;
     tx_to_uv = 1.0 / OrigTextureSize;
     input_corners = get_input_corners(OrigInputSize, crop, Rotation);
 
     calculate_pixel_aa_params(tx_per_px, PIX_AA_SHARP, int(PIX_AA_SUBPX_ORIENTATION), Rotation,
-                              trans_lb, trans_ub, trans_slope, sub_tx_offset);
+                              width_term, trans_curve, sub_tx_offset);
 }
 
 #elif defined(FRAGMENT)
@@ -333,12 +327,10 @@ COMPAT_VARYING vec4 TEX0;
 
 COMPAT_VARYING vec4 input_corners;
 COMPAT_VARYING vec2 tx_coord;
-COMPAT_VARYING vec2 tx_per_px;
 COMPAT_VARYING vec2 tx_to_uv;
-COMPAT_VARYING vec2 trans_lb;
-COMPAT_VARYING vec2 trans_ub;
+COMPAT_VARYING vec2 width_term;
 COMPAT_VARYING vec2 sub_tx_offset;
-COMPAT_VARYING float trans_slope;
+COMPAT_VARYING float trans_curve;
 
 #ifdef PARAMETER_UNIFORM
 // Own Settings
@@ -354,20 +346,12 @@ uniform COMPAT_PRECISION float BLUR_RADIUS;
 #define WHATEVER 0.0
 #endif
 
-/*
-The following code is copied from:
-    Pixel AA v1.9 by fishku
-See the original file for a full description.
-
-There are the following modifications:
-- None.
-*/
-
-vec2 slopestep(vec2 edge0, vec2 edge1, vec2 x, float slope) {
-    x = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
-    vec2 s = sign(x - 0.5);
-    vec2 o = (1.0 + s) * 0.5;
-    return o - 0.5 * s * pow(2.0 * (o - s * x), vec2(slope));
+// Pixel AA sampling is copied from pixel_aa_single_pass.glsl.
+// For phase p centered on the texel, the CRT-1tap weight is
+// 0.5 + p / sqrt((transition width / slope)^2 + curve * p^2).
+vec2 slopestep(vec2 width_term, vec2 phase, float curve) {
+    vec2 centered = phase - 0.5;
+    return clamp(0.5 + centered * inversesqrt(width_term + curve * centered * centered), 0.0, 1.0);
 }
 
 vec3 to_lin(vec3 x) { return pow(x, vec3(2.2)); }
@@ -375,12 +359,14 @@ vec4 to_lin(vec4 x) { return pow(x, vec4(2.2)); }
 
 vec3 to_srgb(vec3 x) { return pow(x, vec3(1.0 / 2.2)); }
 
-vec3 pixel_aa_gamma(sampler2D tex, vec2 tx_coord, vec2 tx_to_uv, vec2 trans_lb, vec2 trans_ub,
-                    float trans_slope) {
+vec3 pixel_aa_gamma(sampler2D tex, vec2 tx_coord, vec2 tx_to_uv,
+                             vec2 width_term,
+                             float trans_curve) {
+    // Preserve half-texel sample centers on wide and tall textures.
     vec2 period = floor(tx_coord - 0.5);
     vec2 phase = tx_coord - 0.5 - period;
 
-    vec2 offset = slopestep(trans_lb, trans_ub, phase, trans_slope);
+    vec2 offset = slopestep(width_term, phase, trans_curve);
 
     return to_srgb(
         mix(mix(to_lin(texture(tex, (period + 0.5) * tx_to_uv).rgb),
@@ -390,44 +376,66 @@ vec3 pixel_aa_gamma(sampler2D tex, vec2 tx_coord, vec2 tx_to_uv, vec2 trans_lb, 
             offset.y));
 }
 
-vec3 pixel_aa_subpx_gamma(sampler2D tex, vec2 tx_coord, vec2 sub_tx_offset, vec2 tx_to_uv,
-                          vec2 trans_lb, vec2 trans_ub, float trans_slope) {
+// The stripe axis has three distinct weights. On the perpendicular axis
+// the red and blue samples use the center (green) weight.
+void subpixel_weights(bool horizontal, vec2 red_phase, vec2 green_phase,
+                      vec2 blue_phase, vec2 width_term,
+                      float trans_curve, out vec2 red_weight,
+                      out vec2 green_weight, out vec2 blue_weight) {
+    green_weight = slopestep(width_term, green_phase, trans_curve);
+    vec2 side_phase = horizontal ? vec2(red_phase.x, blue_phase.x)
+                                           : vec2(red_phase.y, blue_phase.y);
+    vec2 side_weight =
+        slopestep(horizontal ? width_term.xx : width_term.yy, side_phase, trans_curve);
+    red_weight = horizontal ? vec2(side_weight.x, green_weight.y)
+                            : vec2(green_weight.x, side_weight.x);
+    blue_weight = horizontal ? vec2(side_weight.y, green_weight.y)
+                             : vec2(green_weight.x, side_weight.y);
+}
+
+vec3 pixel_aa_subpx_gamma(sampler2D tex, vec2 tx_coord,
+                                   vec2 sub_tx_offset, vec2 tx_to_uv,
+                                   vec2 width_term,
+                                   float trans_curve) {
     vec4 samples;
     vec3 res;
-    vec2 period, phase, offset;
+    vec2 red_pos = tx_coord - sub_tx_offset - 0.5;
+    vec2 green_pos = tx_coord - 0.5;
+    vec2 blue_pos = tx_coord + sub_tx_offset - 0.5;
+    vec2 red_period = floor(red_pos);
+    vec2 green_period = floor(green_pos);
+    vec2 blue_period = floor(blue_pos);
+    vec2 red_weight, green_weight, blue_weight;
+    subpixel_weights(sub_tx_offset.y == 0.0, red_pos - red_period, green_pos - green_period,
+                     blue_pos - blue_period, width_term, trans_curve,
+                     red_weight, green_weight, blue_weight);
 
     // Red
-    period = floor(tx_coord - sub_tx_offset - 0.5);
-    phase = tx_coord - sub_tx_offset - 0.5 - period;
-    offset = slopestep(trans_lb, trans_ub, phase, trans_slope);
-    samples = vec4(texture(tex, (period + 0.5) * tx_to_uv).r,
-                   texture(tex, (period + vec2(1.5, 0.5)) * tx_to_uv).r,
-                   texture(tex, (period + vec2(0.5, 1.5)) * tx_to_uv).r,
-                   texture(tex, (period + 1.5) * tx_to_uv).r);
+    samples = vec4(texture(tex, (red_period + 0.5) * tx_to_uv).r,
+                   texture(tex, (red_period + vec2(1.5, 0.5)) * tx_to_uv).r,
+                   texture(tex, (red_period + vec2(0.5, 1.5)) * tx_to_uv).r,
+                   texture(tex, (red_period + 1.5) * tx_to_uv).r);
     samples = to_lin(samples);
-    res.r = mix(mix(samples.x, samples.y, offset.x), mix(samples.z, samples.w, offset.x), offset.y);
+    res.r = mix(mix(samples.x, samples.y, red_weight.x),
+                mix(samples.z, samples.w, red_weight.x), red_weight.y);
 
     // Green
-    period = floor(tx_coord - 0.5);
-    phase = tx_coord - 0.5 - period;
-    offset = slopestep(trans_lb, trans_ub, phase, trans_slope);
-    samples = vec4(texture(tex, (period + 0.5) * tx_to_uv).g,
-                   texture(tex, (period + vec2(1.5, 0.5)) * tx_to_uv).g,
-                   texture(tex, (period + vec2(0.5, 1.5)) * tx_to_uv).g,
-                   texture(tex, (period + 1.5) * tx_to_uv).g);
+    samples = vec4(texture(tex, (green_period + 0.5) * tx_to_uv).g,
+                   texture(tex, (green_period + vec2(1.5, 0.5)) * tx_to_uv).g,
+                   texture(tex, (green_period + vec2(0.5, 1.5)) * tx_to_uv).g,
+                   texture(tex, (green_period + 1.5) * tx_to_uv).g);
     samples = to_lin(samples);
-    res.g = mix(mix(samples.x, samples.y, offset.x), mix(samples.z, samples.w, offset.x), offset.y);
+    res.g = mix(mix(samples.x, samples.y, green_weight.x),
+                mix(samples.z, samples.w, green_weight.x), green_weight.y);
 
     // Blue
-    period = floor(tx_coord + sub_tx_offset - 0.5);
-    phase = tx_coord + sub_tx_offset - 0.5 - period;
-    offset = slopestep(trans_lb, trans_ub, phase, trans_slope);
-    samples = vec4(texture(tex, (period + 0.5) * tx_to_uv).b,
-                   texture(tex, (period + vec2(1.5, 0.5)) * tx_to_uv).b,
-                   texture(tex, (period + vec2(0.5, 1.5)) * tx_to_uv).b,
-                   texture(tex, (period + 1.5) * tx_to_uv).b);
+    samples = vec4(texture(tex, (blue_period + 0.5) * tx_to_uv).b,
+                   texture(tex, (blue_period + vec2(1.5, 0.5)) * tx_to_uv).b,
+                   texture(tex, (blue_period + vec2(0.5, 1.5)) * tx_to_uv).b,
+                   texture(tex, (blue_period + 1.5) * tx_to_uv).b);
     samples = to_lin(samples);
-    res.b = mix(mix(samples.x, samples.y, offset.x), mix(samples.z, samples.w, offset.x), offset.y);
+    res.b = mix(mix(samples.x, samples.y, blue_weight.x),
+                mix(samples.z, samples.w, blue_weight.x), blue_weight.y);
 
     return to_srgb(res);
 }
@@ -466,9 +474,9 @@ void main() {
             // This carries a certain performance cost.
             FragColor.rgb =
                 PIX_AA_SUBPX < 0.5
-                    ? pixel_aa_gamma(SRGBInput, tx_coord, tx_to_uv, trans_lb, trans_ub, trans_slope)
-                    : pixel_aa_subpx_gamma(SRGBInput, tx_coord, sub_tx_offset, tx_to_uv, trans_lb,
-                                           trans_ub, trans_slope);
+                    ? pixel_aa_gamma(SRGBInput, tx_coord, tx_to_uv, width_term, trans_curve)
+                    : pixel_aa_subpx_gamma(SRGBInput, tx_coord, sub_tx_offset, tx_to_uv, width_term,
+                                           trans_curve);
         }
     }
 }

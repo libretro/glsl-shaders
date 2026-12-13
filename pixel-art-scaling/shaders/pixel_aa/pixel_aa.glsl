@@ -24,6 +24,7 @@
     subpixel anti-aliasing, results are identical to the "pixellate" shader.
 
     Changelog:
+    v1.11: Optimize all Pixel AA presets and improve sampling precision on GLES.
     v1.10: Fix bug with precision specifiers causing trouble on certain compilers.
     v1.9: Sync GLSL version with Slang version 1.9.
     v1.7: Clean up. Optimize through precision specifiers and separate
@@ -40,7 +41,7 @@
 */
 
 // clang-format off
-#pragma parameter PIX_AA_SETTINGS "=== Pixel AA v1.10 settings ===" 0.0 0.0 1.0 1.0
+#pragma parameter PIX_AA_SETTINGS "=== Pixel AA v1.11 settings ===" 0.0 0.0 1.0 1.0
 #pragma parameter PIX_AA_SHARP "Pixel AA sharpening amount" 1.5 0.0 2.0 0.05
 #pragma parameter PIX_AA_SUBPX "Enable subpixel AA" 0.0 0.0 1.0 1.0
 #pragma parameter PIX_AA_SUBPX_ORIENTATION "Subpixel layout (0=RGB, 1=RGB vert., 2=BGR, 3=BGR vert.)" 0.0 0.0 3.0 1.0
@@ -64,28 +65,30 @@ uniform PREC_HIGH vec2 InputSize;
 uniform PREC_HIGH vec2 OutputSize;
 uniform PREC_LOW int Rotation;
 
-uniform PREC_MED float PIX_AA_SHARP;
+uniform PREC_HIGH float PIX_AA_SHARP;
 uniform PREC_MED float PIX_AA_SUBPX_ORIENTATION;
 
 in PREC_HIGH vec4 VertexCoord;
 in PREC_HIGH vec4 TexCoord;
 
 out PREC_HIGH vec2 tx_coord;
-out PREC_MED vec2 tx_to_uv;
-out PREC_MED vec2 trans_lb;
-out PREC_MED vec2 trans_ub;
-out PREC_MED vec2 sub_tx_offset;
-out PREC_MED float trans_slope;
+flat out PREC_MED vec2 tx_to_uv;
+flat out PREC_HIGH vec2 trans_lb;
+flat out PREC_HIGH vec2 inv_width;
+flat out PREC_HIGH vec2 sub_tx_offset;
+flat out PREC_HIGH float trans_curve;
 
-void calculate_pixel_aa_params(PREC_MED vec2 tx_per_px, PREC_MED float sharpness,
+void calculate_pixel_aa_params(PREC_HIGH vec2 tx_per_px, PREC_HIGH float sharpness,
                                PREC_LOW int subpx_orientation, PREC_LOW int rotation,
-                               inout PREC_MED vec2 trans_lb, inout PREC_MED vec2 trans_ub,
-                               inout PREC_MED float trans_slope,
-                               inout PREC_MED vec2 sub_tx_offset) {
-    PREC_MED float sharpness_upper = min(1.0, sharpness);
+                               inout PREC_HIGH vec2 trans_lb, inout PREC_HIGH vec2 inv_width,
+                               inout PREC_HIGH float trans_curve,
+                               inout PREC_HIGH vec2 sub_tx_offset) {
+    PREC_HIGH float sharpness_upper = min(1.0, sharpness);
     trans_lb = sharpness_upper * (0.5 - 0.5 * tx_per_px);
-    trans_ub = 1.0 - sharpness_upper * (1.0 - (0.5 + 0.5 * tx_per_px));
-    trans_slope = max(1.0, sharpness);
+    PREC_HIGH vec2 upper = 1.0 - sharpness_upper * (1.0 - (0.5 + 0.5 * tx_per_px));
+    inv_width = 1.0 / (upper - trans_lb);
+    PREC_HIGH float slope = max(1.0, sharpness);
+    trans_curve = 4.0 * (1.0 - 1.0 / (slope * slope));
 
     // Subpixel sampling: Shift the sampling by 1/3rd of an output pixel for
     // each subpixel, assuming that the output size is at monitor
@@ -103,7 +106,7 @@ void main() {
     tx_to_uv = 1.0 / TextureSize;
 
     calculate_pixel_aa_params(InputSize / OutputSize, PIX_AA_SHARP, int(PIX_AA_SUBPX_ORIENTATION),
-                              Rotation, trans_lb, trans_ub, trans_slope, sub_tx_offset);
+                              Rotation, trans_lb, inv_width, trans_curve, sub_tx_offset);
 }
 
 #elif defined(FRAGMENT)
@@ -121,65 +124,85 @@ uniform PREC_LOW sampler2D Texture;
 uniform PREC_LOW float PIX_AA_SUBPX;
 
 in PREC_HIGH vec2 tx_coord;
-in PREC_MED vec2 tx_to_uv;
-in PREC_MED vec2 trans_lb;
-in PREC_MED vec2 trans_ub;
-in PREC_MED vec2 sub_tx_offset;
-in PREC_MED float trans_slope;
+flat in PREC_MED vec2 tx_to_uv;
+flat in PREC_HIGH vec2 trans_lb;
+flat in PREC_HIGH vec2 inv_width;
+flat in PREC_HIGH vec2 sub_tx_offset;
+flat in PREC_HIGH float trans_curve;
 
 out PREC_LOW vec4 FragColor;
 
-// Similar to smoothstep, but has a configurable slope at x = 0.5.
-// Original smoothstep has a slope of 1.5 at x = 0.5
-PREC_MED vec2 slopestep(PREC_MED vec2 edge0, PREC_MED vec2 edge1, PREC_MED vec2 x,
-                        PREC_MED float slope) {
-    x = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
-    vec2 s = sign(x - 0.5);
-    vec2 o = (1.0 + s) * 0.5;
-    return o - 0.5 * s * pow(2.0 * (o - s * x), vec2(slope));
+// CRT-1tap's symmetric sigmoid. The gain is one at both ends and equals
+// the requested slope at the midpoint.
+PREC_HIGH vec2 slopestep(PREC_HIGH vec2 edge0, PREC_HIGH vec2 inv_width, PREC_HIGH vec2 x,
+                        PREC_HIGH float curve) {
+    // The sigmoid is monotone beyond the transition, so the final clamp also
+    // saturates phases outside the two bounds.
+    x = (x - edge0) * inv_width;
+    PREC_HIGH vec2 gain = inversesqrt(1.0 - curve * x * (1.0 - x));
+    return clamp(x + (x - 0.5) * (gain - 1.0), 0.0, 1.0);
 }
 
 PREC_LOW vec3 pixel_aa(PREC_LOW sampler2D tex, PREC_HIGH vec2 tx_coord, PREC_MED vec2 tx_to_uv,
-                       PREC_MED vec2 trans_lb, PREC_MED vec2 trans_ub, PREC_MED float trans_slope) {
-    PREC_MED vec2 period = floor(tx_coord - 0.5);
-    PREC_MED vec2 phase = tx_coord - 0.5 - period;
+                       PREC_HIGH vec2 trans_lb, PREC_HIGH vec2 inv_width, PREC_HIGH float trans_curve) {
+    PREC_HIGH vec2 period = floor(tx_coord - 0.5);
+    PREC_HIGH vec2 phase = tx_coord - 0.5 - period;
 
-    PREC_MED vec2 offset = slopestep(trans_lb, trans_ub, phase, trans_slope);
+    PREC_HIGH vec2 offset = slopestep(trans_lb, inv_width, phase, trans_curve);
 
     return texture(tex, (period + 0.5 + offset) * tx_to_uv).rgb;
 }
 
+// The stripe axis has three distinct weights. On the perpendicular axis
+// the red and blue samples use the center (green) weight.
+void subpixel_weights(bool horizontal, PREC_HIGH vec2 red_phase, PREC_HIGH vec2 green_phase,
+                      PREC_HIGH vec2 blue_phase, PREC_HIGH vec2 trans_lb, PREC_HIGH vec2 inv_width,
+                      PREC_HIGH float trans_curve, out PREC_HIGH vec2 red_weight,
+                      out PREC_HIGH vec2 green_weight, out PREC_HIGH vec2 blue_weight) {
+    green_weight = slopestep(trans_lb, inv_width, green_phase, trans_curve);
+    PREC_HIGH vec2 side_phase = horizontal ? vec2(red_phase.x, blue_phase.x)
+                                           : vec2(red_phase.y, blue_phase.y);
+    PREC_HIGH vec2 side_weight = slopestep(horizontal ? trans_lb.xx : trans_lb.yy,
+                                           horizontal ? inv_width.xx : inv_width.yy,
+                                           side_phase, trans_curve);
+    red_weight = horizontal ? vec2(side_weight.x, green_weight.y)
+                            : vec2(green_weight.x, side_weight.x);
+    blue_weight = horizontal ? vec2(side_weight.y, green_weight.y)
+                             : vec2(green_weight.x, side_weight.y);
+}
+
 PREC_LOW vec3 pixel_aa_subpx(PREC_LOW sampler2D tex, PREC_HIGH vec2 tx_coord,
-                             PREC_MED vec2 sub_tx_offset, PREC_MED vec2 tx_to_uv,
-                             PREC_MED vec2 trans_lb, PREC_MED vec2 trans_ub,
-                             PREC_MED float trans_slope) {
+                             PREC_HIGH vec2 sub_tx_offset, PREC_MED vec2 tx_to_uv,
+                             PREC_HIGH vec2 trans_lb, PREC_HIGH vec2 inv_width,
+                             PREC_HIGH float trans_curve) {
     PREC_LOW vec3 res;
-    PREC_MED vec2 period, phase, offset;
+    PREC_HIGH vec2 red_pos = tx_coord - sub_tx_offset - 0.5;
+    PREC_HIGH vec2 green_pos = tx_coord - 0.5;
+    PREC_HIGH vec2 blue_pos = tx_coord + sub_tx_offset - 0.5;
+    // Highp keeps the sharpness-zero weights stable when the RGB phases are packed.
+    PREC_HIGH vec2 red_period = floor(red_pos);
+    PREC_HIGH vec2 green_period = floor(green_pos);
+    PREC_HIGH vec2 blue_period = floor(blue_pos);
+    PREC_HIGH vec2 red_weight, green_weight, blue_weight;
+    subpixel_weights(sub_tx_offset.y == 0.0, red_pos - red_period, green_pos - green_period,
+                     blue_pos - blue_period, trans_lb, inv_width, trans_curve,
+                     red_weight, green_weight, blue_weight);
 
     // Red
-    period = floor(tx_coord - sub_tx_offset - 0.5);
-    phase = tx_coord - sub_tx_offset - 0.5 - period;
-    offset = slopestep(trans_lb, trans_ub, phase, trans_slope);
-    res.r = texture(tex, (period + 0.5 + offset) * tx_to_uv).r;
+    res.r = texture(tex, (red_period + 0.5 + red_weight) * tx_to_uv).r;
     // Green
-    period = floor(tx_coord - 0.5);
-    phase = tx_coord - 0.5 - period;
-    offset = slopestep(trans_lb, trans_ub, phase, trans_slope);
-    res.g = texture(tex, (period + 0.5 + offset) * tx_to_uv).g;
+    res.g = texture(tex, (green_period + 0.5 + green_weight) * tx_to_uv).g;
     // Blue
-    period = floor(tx_coord + sub_tx_offset - 0.5);
-    phase = tx_coord + sub_tx_offset - 0.5 - period;
-    offset = slopestep(trans_lb, trans_ub, phase, trans_slope);
-    res.b = texture(tex, (period + 0.5 + offset) * tx_to_uv).b;
+    res.b = texture(tex, (blue_period + 0.5 + blue_weight) * tx_to_uv).b;
 
     return res;
 }
 
 void main() {
     FragColor.rgb = PIX_AA_SUBPX < 0.5
-                        ? pixel_aa(Texture, tx_coord, tx_to_uv, trans_lb, trans_ub, trans_slope)
+                        ? pixel_aa(Texture, tx_coord, tx_to_uv, trans_lb, inv_width, trans_curve)
                         : pixel_aa_subpx(Texture, tx_coord, sub_tx_offset, tx_to_uv, trans_lb,
-                                         trans_ub, trans_slope);
+                                         inv_width, trans_curve);
     FragColor.rgb = pow(FragColor.rgb, vec3(1.0 / 2.2));
 }
 
