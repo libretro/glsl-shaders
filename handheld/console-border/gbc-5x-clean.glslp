@@ -1,0 +1,27 @@
+shaders = "2"
+backdrop_blend = "true"
+
+shader0 = "../shaders/lcd-cgwg/lcd-grid.glsl"
+filter_linear0 = "false"
+wrap_mode0 = "clamp_to_border"
+scale_type_x0 = "source"
+scale_x0 = "5.000000"
+scale_type_y0 = "source"
+scale_y0 = "5.000000"
+
+shader1 = "shader-files/gb-pass-5-clean.glsl"
+filter_linear1 = "true"
+wrap_mode1 = "clamp_to_border"
+
+parameters = "SCALE;OUT_X;OUT_Y"
+SCALE = "1.0"
+OUT_X = "4000.0"
+OUT_Y = "2000.0"
+
+textures = "BORDER;SCREEN"
+BORDER = "resources/color-border-square-4x-clean.png"
+SCREEN = "resources/color-border-square-4x-screen.png"
+SCREEN_linear = "true"
+BORDER_linear = "true"
+BORDER_wrap_mode = "clamp_to_border"
+BORDER_mipmap = "false"
