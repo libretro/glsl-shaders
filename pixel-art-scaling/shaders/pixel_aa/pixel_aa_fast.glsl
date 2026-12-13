@@ -23,8 +23,8 @@ in PREC_HIGH vec4 VertexCoord;
 in PREC_HIGH vec4 TexCoord;
 
 out PREC_HIGH vec2 tx_coord;
-out PREC_MED vec2 px_per_tx;
-out PREC_MED vec2 tx_to_uv;
+flat out PREC_MED vec2 px_per_tx;
+flat out PREC_MED vec2 tx_to_uv;
 
 void main() {
     gl_Position = MVPMatrix * VertexCoord;
@@ -42,14 +42,16 @@ precision mediump float;
 uniform PREC_LOW sampler2D Texture;
 
 in PREC_HIGH vec2 tx_coord;
-in PREC_MED vec2 px_per_tx;
-in PREC_MED vec2 tx_to_uv;
+flat in PREC_MED vec2 px_per_tx;
+flat in PREC_MED vec2 tx_to_uv;
 
 out PREC_LOW vec4 FragColor;
 
 void main() {
-    PREC_MED vec2 period;
-    PREC_MED vec2 phase = modf(tx_coord, period);
+    // Keep the subtraction at high precision and the sample address at mediump.
+    PREC_HIGH vec2 cell = floor(tx_coord);
+    PREC_MED vec2 period = cell;
+    PREC_MED vec2 phase = tx_coord - cell;
 
     PREC_MED vec2 t = clamp((phase - 0.5) * px_per_tx + 0.5, 0.0, 1.0);
     PREC_MED vec2 offset = t * t * (3.0 - 2.0 * t);
