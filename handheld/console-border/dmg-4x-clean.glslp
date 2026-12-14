@@ -1,0 +1,51 @@
+shaders = 6
+backdrop_blend = "true"
+
+shader0 = shader-files/gb-pass0.glsl
+filter_linear0 = false
+scale_type0 = viewport
+scale0 = 1.0
+alias0 = "PASS0"
+
+shader1 = shader-files/gb-pass1.glsl
+filter_linear1 = false
+scale_type1 = source
+scale1 = 1.0
+alias1 = "ConsoleBorderGameBoyDotMatrixAlphaBlend"
+
+shader2 = shader-files/gb-pass2.glsl
+filter_linear2 = false
+scale_type2 = source
+scale2 = 1.0
+alias2 = "PASS2"
+
+shader3 = shader-files/gb-pass3.glsl
+filter_linear3 = false
+scale_type3 = source
+scale3 = 1.0
+alias3 = "PASS3"
+
+shader4 = shader-files/gb-pass4.glsl
+filter_linear4 = false
+scale_type4 = source
+scale4 = 1.0
+alias4 = "PASS4"
+
+shader5 = shader-files/gb-pass-5-clean.glsl
+filter_linear5 = true
+
+parameters = "video_scale;SCALE;OUT_X;OUT_Y"
+video_scale = "4.0"
+SCALE = "1.0"
+OUT_X = "3200.0"
+OUT_Y = "1600.0"
+
+textures = COLOR_PALETTE;BACKGROUND;BORDER;SCREEN
+COLOR_PALETTE = resources/dmg-palette.png
+COLOR_PALETTE_linear = false
+BACKGROUND = resources/dmg-background.png
+BACKGROUND_linear = true
+BORDER = resources/dmg-border-square-4x-clean.png
+SCREEN = resources/dmg-border-square-4x-screen.png
+SCREEN_linear = "true"
+BORDER_linear = true
