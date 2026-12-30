@@ -1,26 +1,46 @@
-shaders = 2
+shaders = 5
 
-shader0 = ../../handheld/shaders/lcd-cgwg/lcd-grid-v2.glsl
+shader0 = ../../handheld/shaders/pixel_transparency/core/pt-shadow-cache.glsl
+alias0 = PixelShadowCache
+float_framebuffer0 = true
 filter_linear0 = false
-scale_type0 = viewport
-scale0 = 1.0
+scale_type0 = source
+scale_x0 = 3.1
+scale_y0 = 1.1
 
-shader1 = ../../handheld/shaders/pixel_transparency.glsl
+shader1 = ../../handheld/shaders/pixel_transparency/grids/lcd-grid-v2/cache_x.glsl
+alias1 = PTIntegratedX
+float_framebuffer1 = true
 filter_linear1 = false
-scale_type1 = viewport
+scale_type_x1 = viewport
+scale_x1 = 1.0
+scale_type_y1 = absolute
+scale_y1 = 2
 
-parameters = "RSUBPIX_R;RSUBPIX_G;RSUBPIX_B;GSUBPIX_R;GSUBPIX_G;GSUBPIX_B;BSUBPIX_R;BSUBPIX_G;BSUBPIX_B;gain;gamma;blacklevel;ambient;BGR"
+shader2 = ../../handheld/shaders/pixel_transparency/grids/lcd-grid-v2/cache_y.glsl
+alias2 = PTIntegratedY
+float_framebuffer2 = true
+filter_linear2 = false
+scale_type_y2 = viewport
+scale_y2 = 1.0
+scale_type_x2 = absolute
+scale_x2 = 1
+
+shader3 = ../../handheld/shaders/pixel_transparency/grids/lcd-grid-v2/input.glsl
+filter_linear3 = false
+scale_type3 = viewport
+scale3 = 1.0
+alias3 = LCDInput
+
+shader4 = ../../handheld/shaders/pixel_transparency/grids/lcd-grid-v2/pixel_transparency.glsl
+filter_linear4 = false
+
 RSUBPIX_R = "0.750000"
-RSUBPIX_G = "0.000000"
-RSUBPIX_B = "0.000000"
-GSUBPIX_R = "0.000000"
 GSUBPIX_G = "0.750000"
-GSUBPIX_B = "0.000000"
-BSUBPIX_R = "0.000000"
-BSUBPIX_G = "0.000000"
 BSUBPIX_B = "0.750000"
 gain = "1.500000"
 gamma = "2.200000"
 blacklevel = "0.000000"
-ambient = "0.000000"
-BGR = "0.000000"
+PT_PALETTE = "1.0"
+PT_POLARIZER = "0.0"
+PT_HIGHLIGHTS = "0.0"

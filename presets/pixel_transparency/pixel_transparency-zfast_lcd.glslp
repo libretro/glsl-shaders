@@ -1,9 +1,21 @@
-shaders = 2
+shaders = 3
 
-shader0 = ../../handheld/shaders/zfast_lcd.glsl
-filter_linear0 = true
-scale_type0 = viewport
+shader0 = ../../handheld/shaders/pixel_transparency/core/pt-shadow-cache.glsl
+alias0 = PixelShadowCache
+float_framebuffer0 = true
+filter_linear0 = false
+scale_type0 = source
+scale_x0 = 3.1
+scale_y0 = 1.1
 
-shader1 = ../../handheld/shaders/pixel_transparency.glsl
-filter_linear1 = false
+shader1 = ../../handheld/shaders/pixel_transparency/grids/zfast_lcd/input.glsl
+filter_linear1 = true
 scale_type1 = viewport
+alias1 = LCDInput
+
+shader2 = ../../handheld/shaders/pixel_transparency/grids/zfast_lcd/pixel_transparency.glsl
+filter_linear2 = false
+
+PT_PALETTE = "1.0"
+PT_POLARIZER = "0.0"
+PT_HIGHLIGHTS = "0.0"

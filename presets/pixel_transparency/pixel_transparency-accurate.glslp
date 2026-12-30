@@ -1,0 +1,3 @@
+#reference "pixel_transparency-authentic_gbc_fast.glslp"
+
+PT_GRID = "1.0"
