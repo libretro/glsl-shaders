@@ -1,0 +1,60 @@
+shaders = 8
+
+shader0 = ../../handheld/shaders/pixel_transparency/grids/authentic_gbc_fast/to_lin_fast.glsl
+filter_linear0 = false
+scale_type0 = source
+srgb_framebuffer0 = true
+alias0 = PTLinearColour
+
+shader1 = ../../handheld/shaders/pixel_transparency/core/pt-shadow-cache.glsl
+alias1 = PixelShadowCache
+float_framebuffer1 = true
+filter_linear1 = false
+scale_type1 = source
+scale_x1 = 3.1
+scale_y1 = 1.1
+
+shader2 = ../../handheld/shaders/pixel_transparency/grids/authentic_gbc_fast/cache_x.glsl
+alias2 = PTGridXCache
+float_framebuffer2 = true
+filter_linear2 = false
+scale_type_x2 = viewport
+scale_x2 = 1.0
+scale_type_y2 = absolute
+scale_y2 = 6
+
+shader3 = ../../handheld/shaders/pixel_transparency/grids/authentic_gbc_fast/cache_y.glsl
+alias3 = PTGridYCache
+float_framebuffer3 = true
+filter_linear3 = false
+scale_type_y3 = viewport
+scale_y3 = 1.0
+scale_type_x3 = absolute
+scale_x3 = 6
+
+shader4 = ../../handheld/shaders/pixel_transparency/grids/authentic_gbc_fast/input.glsl
+filter_linear4 = false
+scale_type4 = viewport
+alias4 = LCDInput
+
+shader5 = ../../handheld/shaders/pixel_transparency/core/pt-film-noise-cache.glsl
+alias5 = FilmNoiseCache
+float_framebuffer5 = true
+filter_linear5 = false
+scale_type5 = absolute
+scale_x5 = 128
+scale_y5 = 128
+
+shader6 = ../../handheld/shaders/pixel_transparency/core/pt-light-cache.glsl
+alias6 = LightField
+float_framebuffer6 = true
+filter_linear6 = false
+scale_type6 = absolute
+scale_x6 = 256
+scale_y6 = 256
+
+shader7 = ../../handheld/shaders/pixel_transparency/grids/authentic_gbc_fast/sunlight_shimmer.glsl
+filter_linear7 = true
+wrap_mode7 = clamp_to_edge
+
+PT_DEFER_DITHER = "1.0"
